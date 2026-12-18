@@ -1,4 +1,4 @@
-# singbox-isp-route
+# Network
 
 One-click, idempotent server-side residential/ISP outbound & domain split-routing manager for **sing-box (`>= 1.11`)**.
 
@@ -24,7 +24,7 @@ Route sensitive domains (such as PayPal, OpenAI, Claude, Meta, or custom domains
 
 ```bash
 ISP_PROXY="HOST:PORT:USER:PASS" \
-curl -fsSL https://raw.githubusercontent.com/GrahamHau/singbox-isp-route/main/singbox-isp-route.sh \
+curl -fsSL https://raw.githubusercontent.com/GrahamHau/Network/main/singbox-isp-route.sh \
 | sudo -E bash -s -- apply --tag iproyal-us-isp --preset paypal
 ```
 
@@ -32,7 +32,7 @@ curl -fsSL https://raw.githubusercontent.com/GrahamHau/singbox-isp-route/main/si
 
 ```bash
 ISP_PASS="YOUR_PROXY_PASSWORD" \
-curl -fsSL https://raw.githubusercontent.com/GrahamHau/singbox-isp-route/main/singbox-isp-route.sh \
+curl -fsSL https://raw.githubusercontent.com/GrahamHau/Network/main/singbox-isp-route.sh \
 | sudo -E bash -s -- apply \
   --tag us-isp \
   --type socks \
