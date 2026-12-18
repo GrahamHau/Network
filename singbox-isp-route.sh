@@ -21,6 +21,7 @@ PROXY_SPEC="${ISP_PROXY:-}"
 PRESETS="${ISP_PRESETS:-}"
 DOMAINS_CSV="${ISP_DOMAINS:-}"
 NO_TEST=0
+ALLOW_UDP=0
 BACKUP_TARGET=""
 
 RED=$'\033[0;31m'
@@ -61,6 +62,8 @@ Options:
   --service <name>        systemd service name (default: sing-box)
   --bin <path>            sing-box binary path (auto-detected if omitted)
   --no-test               Skip pre-apply curl connectivity check
+  --allow-udp             Allow UDP through the ISP outbound (default: TCP-only + reject UDP/QUIC
+                          on matched domains so Safari/Chrome fall back instantly to HTTP/2)
   -h, --help              Show this help message
 
 Examples:
@@ -108,6 +111,7 @@ while [[ $# -gt 0 ]]; do
     --service)  SERVICE_NAME="$2"; shift 2 ;;
     --bin)      SINGBOX_BIN="$2"; shift 2 ;;
     --no-test)  NO_TEST=1; shift ;;
+    --allow-udp) ALLOW_UDP=1; shift ;;
     -h|--help)  usage; exit 0 ;;
     *)
       if [[ "$CMD" == "rollback" && -z "$BACKUP_TARGET" ]]; then
@@ -398,7 +402,7 @@ cmd_apply() {
   CONFIG_PATH="$CONFIG_PATH" TMP_FILE="$tmp_file" \
   TAG="$TAG" PROTO="$PROTO" SERVER="$SERVER" PORT="$PORT" \
   USER_NAME="$USER_NAME" PASS_WORD="$PASS_WORD" \
-  PRESETS="$PRESETS" DOMAINS_CSV="$DOMAINS_CSV" \
+  PRESETS="$PRESETS" DOMAINS_CSV="$DOMAINS_CSV" ALLOW_UDP="$ALLOW_UDP" \
   python3 - <<'PY'
 import json, os, sys
 
@@ -480,6 +484,8 @@ if not dedup_domains:
     print("No domains resolved.", file=sys.stderr)
     sys.exit(1)
 
+allow_udp = os.environ.get("ALLOW_UDP", "0") == "1"
+
 outbound = {
     "type": proto,
     "tag": tag,
@@ -488,6 +494,8 @@ outbound = {
 }
 if proto == "socks":
     outbound["version"] = "5"
+if not allow_udp:
+    outbound["network"] = "tcp"
 if user:
     outbound["username"] = user
 if pwd:
@@ -511,8 +519,24 @@ has_sniff = any(r.get("action") == "sniff" for r in rules)
 if not has_sniff:
     rules.insert(0, {"action": "sniff"})
 
-# Remove any previous domain_suffix rule targeting this same tag
-rules = [r for r in rules if not (r.get("outbound") == tag and "domain_suffix" in r)]
+# Track any previous domain_suffix set for this tag so companion UDP reject rules are cleaned up cleanly
+old_domain_sets = [
+    tuple(r.get("domain_suffix", []))
+    for r in rules
+    if r.get("outbound") == tag and "domain_suffix" in r
+]
+target_domain_sets = set(old_domain_sets) | {tuple(dedup_domains)}
+
+# Remove previous route rule(s) targeting this tag and matching companion UDP/QUIC reject rule(s)
+rules = [
+    r for r in rules
+    if not (r.get("outbound") == tag and "domain_suffix" in r)
+    and not (
+        r.get("action") == "reject"
+        and r.get("network") == "udp"
+        and tuple(r.get("domain_suffix", [])) in target_domain_sets
+    )
+]
 
 # Insert after sniff and ip_is_private security rules
 insert_at = 0
@@ -522,10 +546,23 @@ for idx, r in enumerate(rules):
     else:
         break
 
-rules.insert(insert_at, {
-    "domain_suffix": dedup_domains,
-    "outbound": tag,
-})
+if not allow_udp:
+    rules.insert(insert_at, {
+        "domain_suffix": dedup_domains,
+        "network": "udp",
+        "action": "reject",
+    })
+    insert_at += 1
+    rules.insert(insert_at, {
+        "domain_suffix": dedup_domains,
+        "network": "tcp",
+        "outbound": tag,
+    })
+else:
+    rules.insert(insert_at, {
+        "domain_suffix": dedup_domains,
+        "outbound": tag,
+    })
 route["rules"] = rules
 
 with open(os.environ["TMP_FILE"], "w", encoding="utf-8") as f:
@@ -553,7 +590,20 @@ tag = os.environ["TAG"].strip()
 cfg["outbounds"] = [o for o in cfg.get("outbounds", []) if o.get("tag") != tag]
 route = cfg.get("route", {})
 if "rules" in route:
-    route["rules"] = [r for r in route["rules"] if r.get("outbound") != tag]
+    old_domain_sets = {
+        tuple(r.get("domain_suffix", []))
+        for r in route["rules"]
+        if r.get("outbound") == tag and "domain_suffix" in r
+    }
+    route["rules"] = [
+        r for r in route["rules"]
+        if r.get("outbound") != tag
+        and not (
+            r.get("action") == "reject"
+            and r.get("network") == "udp"
+            and tuple(r.get("domain_suffix", [])) in old_domain_sets
+        )
+    ]
 
 with open(os.environ["TMP_FILE"], "w", encoding="utf-8") as f:
     json.dump(cfg, f, indent=2, ensure_ascii=False)

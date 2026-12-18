@@ -14,6 +14,7 @@ Route sensitive domains (such as PayPal, OpenAI, Claude, Meta, or custom domains
   - Preserves original file ownership & permissions (e.g., `root:sing-box 0640`)
   - Automatic rollback if `sing-box` fails to restart
 - **Modern `sing-box >= 1.11` routing**: Automatically ensures `{"action": "sniff"}` is present at the top of `route.rules`, while keeping `ip_is_private` rejection rules ahead of domain routes.
+- **Instant iOS Safari / HTTP/3 fallback**: By default sets `network: "tcp"` on the ISP outbound and inserts a companion `network: "udp" -> action: "reject"` rule for matched domains so browsers don't hang trying QUIC/UDP 443 over TCP-only residential SOCKS5 proxies (pass `--allow-udp` to override).
 - **Zero extra dependencies**: Pure `bash` + `python3` (no `jq` required).
 - **Zero hardcoded secrets**: Credentials are passed via environment variables or interactive hidden prompts.
 
